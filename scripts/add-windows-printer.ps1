@@ -58,18 +58,24 @@ try {
     throw "Could not reach CUPS queue at $portUrl. Ensure the Pi is online and '$QueueName' exists (run setup.sh on the Pi). Details: $_"
 }
 
-# 2. Verify printer driver is installed on Windows
+# 2. Verify printer driver is installed on Windows (auto-matches both "PCLmS" and "PCLm-S")
 Write-Host "[2/4] Checking Windows printer driver '$DriverName'..." -ForegroundColor Yellow
 $driver = Get-PrinterDriver -Name $DriverName -ErrorAction SilentlyContinue
+if (-not $driver) {
+    $driver = Get-PrinterDriver -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*M14-M17*PCLm*" } | Select-Object -First 1
+    if ($driver) {
+        $DriverName = $driver.Name
+    }
+}
 if (-not $driver) {
     Write-Host "ERROR: Driver '$DriverName' is not installed on this PC." -ForegroundColor Red
     $hpDrivers = Get-PrinterDriver -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*HP*" -or $_.Name -like "*LaserJet*" }
     if ($hpDrivers) {
         Write-Host "Available HP drivers on this PC:" -ForegroundColor Yellow
         $hpDrivers | ForEach-Object { Write-Host "  - $($_.Name)" }
-        Write-Host "Re-run with -DriverName '<name>' or install the HP LaserJet M14-M17 PCLmS driver from hp.com." -ForegroundColor Yellow
+        Write-Host "Re-run with -DriverName '<name>' or install the HP LaserJet M14-M17 PCLmS / PCLm-S driver from hp.com." -ForegroundColor Yellow
     } else {
-        Write-Host "Install the HP LaserJet M14-M17 PCLmS driver (or connect the printer once via USB to auto-install it), then re-run." -ForegroundColor Yellow
+        Write-Host "Install the HP LaserJet M14-M17 PCLmS / PCLm-S driver (or connect the printer once via USB to auto-install it), then re-run." -ForegroundColor Yellow
     }
     exit 1
 }

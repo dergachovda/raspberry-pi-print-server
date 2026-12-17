@@ -138,13 +138,20 @@ try {{
     throw
 }}
 
-# 2. Check driver
+# 2. Check driver (auto-matches both "PCLmS" and "PCLm-S" variants)
 $drv = Get-PrinterDriver -Name $DriverName -ErrorAction SilentlyContinue
+if (-not $drv) {{
+    $drv = Get-PrinterDriver -ErrorAction SilentlyContinue | Where-Object {{ $_.Name -like "*M14-M17*PCLm*" }} | Select-Object -First 1
+    if ($drv) {{
+        $DriverName = $drv.Name
+        Write-Host "Auto-detected driver: $DriverName" -ForegroundColor Green
+    }}
+}}
 if (-not $drv) {{
     Write-Host "Driver '$DriverName' is not installed on this PC." -ForegroundColor Yellow
     Write-Host "Available HP drivers:" -ForegroundColor Yellow
     Get-PrinterDriver -ErrorAction SilentlyContinue | Where-Object {{ $_.Name -like "*HP*" -or $_.Name -like "*LaserJet*" }} | ForEach-Object {{ Write-Host "  - $($_.Name)" }}
-    Write-Host "Install the HP LaserJet M14-M17 PCLmS driver (or connect the printer via USB once), then re-run." -ForegroundColor Yellow
+    Write-Host "Install the HP LaserJet M14-M17 PCLmS / PCLm-S driver (or connect the printer via USB once), then re-run." -ForegroundColor Yellow
     exit 1
 }}
 
