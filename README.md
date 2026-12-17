@@ -38,9 +38,15 @@ ssh pi@<pi-ip>
 
 > **Note:** This repository is private. Choose one of the options below.
 
-**Option A — Copy via SSH from your local machine** *(recommended)*
+**Option A — Deploy via `upload.sh` from your local machine** *(recommended — includes web dashboard)*
 
 Run this from the repo root on your local machine:
+```bash
+bash scripts/upload.sh pi@<pi-ip>
+```
+
+**Option B — Copy only `setup.sh` via SSH** *(CUPS only, without dashboard)*
+
 ```bash
 cat scripts/setup.sh | ssh pi@<pi-ip> "cat > ~/setup.sh && chmod +x ~/setup.sh"
 ```
@@ -128,6 +134,37 @@ The printer is automatically discoverable via **Bonjour/IPP** on the local netwo
 **Manual URLs:**
 - **AirPrint / mobile / Linux:** `ipp://<pi-ip>:631/printers/HPLaserJetM15a`
 - **Windows (fast raw queue):** `http://<pi-ip>:631/printers/HPLaserJetM15a_Raw` *(with `HP LaserJet M14-M17 PCLmS` driver)*
+
+### Web Dashboard (HTTPS)
+
+The Pi runs a lightweight, zero-dependency Python 3 web dashboard on **port 443** (with an automatic HTTP→HTTPS redirect on **port 80**), reusing the TLS certificate from `/etc/cups/ssl/printserver.crt`:
+
+```
+https://<pi-ip>/
+```
+
+Features:
+- **System Metrics**: Live CPU load, memory/swap, SD card usage, CPU temperature, uptime, and CUPS status.
+- **Printer Status & Queue**: Live status of all CUPS queues and active jobs (pause/resume, set default, test page, cancel jobs).
+- **Install Printer on Pi**: Scan connected USB/network printers, search CUPS drivers/PPDs, and add queues (with optional `_Raw` queue pairing).
+- **Connect Devices**: OS-specific setup guides (Windows, macOS, Linux, iOS/Android) with copyable IPP URLs and a one-click downloadable Windows `.ps1` installer.
+
+**Access Control:**
+- Viewing metrics, printer status, and device setup guides is open on your local network.
+- Admin actions (adding/removing printers, test print, pause/resume, cancelling jobs) require unlocking with the admin PIN/password.
+- An initial 6-digit PIN is generated during `setup.sh` (or set via `DASHBOARD_ADMIN_PASSWORD`). Change it anytime on the Pi:
+  ```bash
+  sudo python3 /opt/print-server-dashboard/server.py --set-password
+  ```
+- Manage the dashboard service:
+  ```bash
+  sudo systemctl status print-server-dashboard
+  sudo journalctl -u print-server-dashboard -f
+  ```
+- Local preview/development on your PC (with mock CUPS data):
+  ```bash
+  DASHBOARD_ADMIN_PASSWORD=1234 python3 dashboard/server.py --no-tls --port 8080 --http-port 0 --mock
+  ```
 
 ### CUPS Web Admin
 
@@ -228,11 +265,20 @@ sudo systemctl restart cups
 ```
 raspberry-pi-print-server/
 ├── README.md               ← this file
-├── VERSION                 ← project semantic version (1.1.0)
+├── VERSION                 ← project semantic version (1.2.0)
 ├── CHANGELOG.md            ← release history
+├── dashboard/              ← lightweight Python 3 HTTPS web dashboard
+│   ├── server.py           ← HTTPS webserver, REST API & HTTP->HTTPS redirector
+│   ├── system_metrics.py   ← /proc & /sys CPU, RAM, disk, temp, uptime collector
+│   ├── cups_manager.py     ← CUPS CLI wrapper (status, jobs, scan, install)
+│   ├── auth.py             ← salted PBKDF2 admin PIN & signed session cookies
+│   ├── print-server-dashboard.service ← systemd unit file
+│   └── static/             ← zero-dependency HTML/CSS/JS dashboard UI
+├── tests/
+│   └── test_dashboard.py   ← automated unit & HTTP API tests
 ├── scripts/
-│   ├── setup.sh            ← automated Pi setup script (CUPS, both queues, TLS, Wi-Fi PM)
-│   ├── upload.sh           ← helper script to upload scripts + build metadata to the Pi
+│   ├── setup.sh            ← automated Pi setup script (CUPS, queues, dashboard, TLS, Wi-Fi PM)
+│   ├── upload.sh           ← helper script to upload scripts + dashboard + build metadata to the Pi
 │   ├── setup-tls.ps1       ← Windows script to generate & deploy trusted mkcert HTTPS cert
 │   └── add-windows-printer.ps1 ← Windows script to add the fast Raw IPP printer
 ├── config/                 ← optional/empty (CUPS config snapshots)

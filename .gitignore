@@ -40,3 +40,7 @@ secrets/
 *.crt
 *.key
 *.pem
+
+# Python
+__pycache__/
+*.py[cod]

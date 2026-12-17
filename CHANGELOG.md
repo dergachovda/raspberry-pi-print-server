@@ -3,6 +3,22 @@
 All notable changes to `raspberry-pi-print-server` are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-17
+
+### Added
+- **Raspberry Pi Web Dashboard** (`dashboard/`) — zero-dependency Python 3 HTTPS webserver on port 443 (with HTTP→HTTPS redirect on port 80), reusing `/etc/cups/ssl/printserver.crt|.key` (with self-signed fallback):
+  - **System Metrics**: live CPU load & sparkline, 1m/5m/15m load averages, CPU temperature, RAM/swap usage & sparkline, SD card storage, uptime, CUPS service status, and version badge.
+  - **Printer Status & Queue Management**: live CUPS printer cards and active job table with admin actions (Test Page, Pause/Resume, Set Default, Remove, Cancel Job / Cancel All).
+  - **Server-Side Printer Installation Wizard**: scan connected USB/network printers (`lpinfo -v`), search CUPS drivers/PPDs (`lpinfo -m`), and install queues (with optional `_Raw` pairing for fast Windows PDF printing).
+  - **Client Setup Hub**: OS-specific setup guides (Windows, macOS, Linux, iOS/Android), copyable IPP/Raw URLs, and a one-click downloadable Windows `.ps1` installer pre-filled for the Pi.
+  - **Access Control**: read-only dashboard open on LAN; PBKDF2-SHA256 admin PIN/password with `HttpOnly` signed session cookies required for admin mutations.
+- Systemd service unit (`dashboard/print-server-dashboard.service`) and automated installation in `scripts/setup.sh` (Phase 5).
+- Automated unit & HTTP API test suite (`tests/test_dashboard.py`).
+
+### Fixed
+- Added `IPQoS cs0 cs0` in `/etc/ssh/sshd_config.d/99-pi-zero-wifi.conf` (via `scripts/setup.sh`) and `-o IPQoS=cs0` + single-bundle `scp -O` transfer in `scripts/upload.sh` to prevent non-interactive SSH/SCP stalls on Raspberry Pi Zero W Wi-Fi (`brcmfmac`).
+- Surfaced project version prominently in the web dashboard header badge, `/api/health`, and `scripts/setup.sh` startup & summary banners.
+
 ## [1.1.0] - 2026-12-17
 
 ### Added

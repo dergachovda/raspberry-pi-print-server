@@ -106,6 +106,9 @@ sudo ln -sf /etc/cups/ssl/$Hostname.key /etc/cups/ssl/$Hostname.local.key
 rm -f ~/$Hostname.key
 sudo cupsd -t
 sudo systemctl restart cups
+if systemctl is-active --quiet print-server-dashboard 2>/dev/null; then
+  sudo systemctl restart print-server-dashboard
+fi
 "@ -replace "`r`n", "`n"
 
 ssh -t $remote $remoteCmd

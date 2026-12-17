@@ -9,7 +9,7 @@ export DEBIAN_FRONTEND=noninteractive
 # Configuration
 # ============================================================================
 
-SCRIPT_VERSION="1.1.0"
+SCRIPT_VERSION="1.2.0"
 APT_OPTS=(-o DPkg::Lock::Timeout=120)
 RELEASE_FILE="/etc/print-server-release"
 REPO_COMMIT="unknown"
@@ -63,7 +63,7 @@ print_summary() {
   local total_elapsed=$(( $(date +%s) - SCRIPT_START ))
   log ""
   log "======================================"
-  log "  SETUP SUMMARY"
+  log "  SETUP SUMMARY — v$SCRIPT_VERSION ($REPO_COMMIT)"
   log "======================================"
   for r in "${PHASE_RESULTS[@]}"; do log "$r"; done
   if [[ ${#PHASE_RESULTS[@]} -gt 0 ]]; then
@@ -163,6 +163,28 @@ disable_wifi_power_save() {
   fi
 }
 
+configure_sshd_qos() {
+  # Prevent OpenSSH non-interactive (scp / ssh cmd) stalls on Pi Zero W brcmfmac Wi-Fi
+  # caused by default IPQoS 'af21 cs1' DSCP markings being dropped by routers/Wi-Fi.
+  local conf_dir="/etc/ssh/sshd_config.d"
+  local conf_file="$conf_dir/99-pi-zero-wifi.conf"
+  if [[ -d "$conf_dir" ]]; then
+    if [[ ! -f "$conf_file" ]] || ! grep -Fq "IPQoS cs0 cs0" "$conf_file"; then
+      log "Configuring sshd IPQoS cs0 cs0 to prevent scp/non-interactive SSH stalls on Wi-Fi..."
+      printf '# Avoid brcmfmac/router DSCP cs1 packet drops on non-interactive SSH/SCP\nIPQoS cs0 cs0\n' > "$conf_file"
+      chmod 644 "$conf_file"
+      if sshd -t 2>/dev/null; then
+        systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
+      else
+        warn "sshd -t failed after writing $conf_file; removing it"
+        rm -f "$conf_file"
+      fi
+    else
+      log "sshd IPQoS cs0 cs0 already configured"
+    fi
+  fi
+}
+
 run_cmd() {
   local cmd_str
   cmd_str=$(printf '%q ' "$@")
@@ -233,6 +255,7 @@ phase1_system_setup() {
     wget
 
   disable_wifi_power_save
+  configure_sshd_qos
 
   local elapsed=$(( $(date +%s) - start ))
   log "Phase 1 complete: System setup finished ($(format_duration $elapsed))"
@@ -518,13 +541,90 @@ PYEOF
 }
 
 # ============================================================================
-# Phase 5: Testing & Validation
+# Phase 5: Web Dashboard Installation
 # ============================================================================
 
-phase5_testing() {
+DASHBOARD_INSTALL_DIR="/opt/print-server-dashboard"
+DASHBOARD_CONFIG_DIR="/etc/print-server-dashboard"
+DASHBOARD_SERVICE="print-server-dashboard"
+DASHBOARD_GENERATED_PIN=""
+
+phase5_dashboard_install() {
   local start
   start=$(date +%s)
-  log "=== Phase 5: Testing & Validation ==="
+  log "=== Phase 5: Web Dashboard Installation ==="
+
+  local script_dir dashboard_src=""
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+  for candidate in "$script_dir/dashboard" "$script_dir/../dashboard"; do
+    if [[ -f "$candidate/server.py" ]]; then
+      dashboard_src="$candidate"
+      break
+    fi
+  done
+
+  if [[ -z "$dashboard_src" ]]; then
+    warn "Dashboard source directory not found alongside setup.sh; skipping web dashboard install (use scripts/upload.sh to deploy dashboard/)"
+    local elapsed=$(( $(date +%s) - start ))
+    PHASE_RESULTS+=("  Phase 5 | Web Dashboard        | $(format_duration $elapsed) | skipped")
+    return 0
+  fi
+
+  log "Installing dashboard files from $dashboard_src to $DASHBOARD_INSTALL_DIR..."
+  mkdir -p "$DASHBOARD_INSTALL_DIR/static" "$DASHBOARD_CONFIG_DIR"
+  chmod 750 "$DASHBOARD_CONFIG_DIR"
+
+  install -m 755 "$dashboard_src/server.py" "$DASHBOARD_INSTALL_DIR/server.py"
+  install -m 644 "$dashboard_src/auth.py" "$DASHBOARD_INSTALL_DIR/auth.py"
+  install -m 644 "$dashboard_src/cups_manager.py" "$DASHBOARD_INSTALL_DIR/cups_manager.py"
+  install -m 644 "$dashboard_src/system_metrics.py" "$DASHBOARD_INSTALL_DIR/system_metrics.py"
+  install -m 644 "$dashboard_src/static/index.html" "$DASHBOARD_INSTALL_DIR/static/index.html"
+  install -m 644 "$dashboard_src/static/styles.css" "$DASHBOARD_INSTALL_DIR/static/styles.css"
+  install -m 644 "$dashboard_src/static/app.js" "$DASHBOARD_INSTALL_DIR/static/app.js"
+  printf '%s\n' "$SCRIPT_VERSION" > "$DASHBOARD_INSTALL_DIR/VERSION"
+  chmod 644 "$DASHBOARD_INSTALL_DIR/VERSION"
+
+  # Initialize admin PIN/password if not already configured
+  if [[ ! -f "$DASHBOARD_CONFIG_DIR/auth.json" ]]; then
+    if [[ -n "${DASHBOARD_ADMIN_PASSWORD:-}" ]]; then
+      log "Setting dashboard admin password from DASHBOARD_ADMIN_PASSWORD environment variable..."
+      python3 "$DASHBOARD_INSTALL_DIR/server.py" --auth-file "$DASHBOARD_CONFIG_DIR/auth.json" --set-password "$DASHBOARD_ADMIN_PASSWORD"
+    else
+      DASHBOARD_GENERATED_PIN=$(python3 -c "import secrets; print(f'{secrets.randbelow(1000000):06d}')")
+      python3 "$DASHBOARD_INSTALL_DIR/server.py" --auth-file "$DASHBOARD_CONFIG_DIR/auth.json" --set-password "$DASHBOARD_GENERATED_PIN"
+      log "Generated initial 6-digit dashboard admin PIN (shown in summary; change anytime with --set-password)"
+    fi
+  else
+    log "Existing dashboard admin auth config found at $DASHBOARD_CONFIG_DIR/auth.json, keeping it"
+  fi
+
+  log "Installing systemd service ($DASHBOARD_SERVICE)..."
+  install -m 644 "$dashboard_src/print-server-dashboard.service" "/etc/systemd/system/${DASHBOARD_SERVICE}.service"
+  run_cmd systemctl daemon-reload
+  run_cmd systemctl enable "$DASHBOARD_SERVICE"
+  run_cmd systemctl restart "$DASHBOARD_SERVICE"
+
+  sleep 2
+  if systemctl is-active --quiet "$DASHBOARD_SERVICE"; then
+    log "Web dashboard service is running on https://${PI_IP:-localhost}/ ✓"
+  else
+    warn "Web dashboard service failed to start — check: sudo journalctl -u $DASHBOARD_SERVICE -n 30"
+  fi
+
+  local elapsed=$(( $(date +%s) - start ))
+  log "Phase 5 complete: Web dashboard installed ($(format_duration $elapsed))"
+  PHASE_RESULTS+=("  Phase 5 | Web Dashboard        | $(format_duration $elapsed) | ✓")
+}
+
+# ============================================================================
+# Phase 6: Testing & Validation
+# ============================================================================
+
+phase6_testing() {
+  local start
+  start=$(date +%s)
+  log "=== Phase 6: Testing & Validation ==="
   
   log "Checking CUPS daemon status..."
   run_cmd systemctl status cups
@@ -567,18 +667,26 @@ phase5_testing() {
   else
     warn "Could not verify CUPS web interface"
   fi
+
+  if systemctl is-active --quiet "$DASHBOARD_SERVICE" 2>/dev/null; then
+    if curl -sk https://localhost/api/health > /dev/null 2>&1; then
+      log "Web dashboard is accessible at https://${PI_IP:-localhost}/ ✓"
+    else
+      warn "Could not verify web dashboard health endpoint"
+    fi
+  fi
   
   local elapsed=$(( $(date +%s) - start ))
-  log "Phase 5 complete: Testing finished ($(format_duration $elapsed))"
-  PHASE_RESULTS+=("  Phase 5 | Testing & Validation | $(format_duration $elapsed) | ✓")
+  log "Phase 6 complete: Testing finished ($(format_duration $elapsed))"
+  PHASE_RESULTS+=("  Phase 6 | Testing & Validation | $(format_duration $elapsed) | ✓")
 }
 
 # ============================================================================
-# Phase 6: Documentation & Summary
+# Phase 7: Documentation & Summary
 # ============================================================================
 
-phase6_summary() {
-  log "=== Phase 6: Setup Summary ==="
+phase7_summary() {
+  log "=== Phase 7: Setup Summary ==="
 
   local admin_user="${SUDO_USER:-pi}"
   local detected_usb_uri
@@ -589,6 +697,13 @@ phase6_summary() {
 
   log ""
   log "SETUP COMPLETE! (v$SCRIPT_VERSION, commit: $REPO_COMMIT)"
+  log ""
+  log "Web Dashboard (HTTPS on port 443, HTTP->HTTPS redirect on port 80):"
+  log "  - URL: https://$PI_IP/ (or https://${PRINTER_HOSTNAME}.local/)"
+  log "  - Change admin PIN: sudo python3 $DASHBOARD_INSTALL_DIR/server.py --set-password"
+  if [[ -n "$DASHBOARD_GENERATED_PIN" ]]; then
+    echo -e "${YELLOW}  - Initial Admin PIN (save this now): $DASHBOARD_GENERATED_PIN${NC}"
+  fi
   log ""
   log "CUPS Information:"
   log "  - CUPS is running and configured for network printing"
@@ -630,7 +745,7 @@ main() {
   fi
 
   echo "=========================================="
-  echo "CUPS + HP Printer Setup for Pi Zero W"
+  echo "CUPS + HP Printer Setup for Pi Zero W (v$SCRIPT_VERSION)"
   echo "=========================================="
   echo ""
   
@@ -665,10 +780,13 @@ main() {
   phase4_cups_config
   log ""
   
-  phase5_testing
+  phase5_dashboard_install
+  log ""
+
+  phase6_testing
   log ""
   
-  phase6_summary
+  phase7_summary
 }
 
 main "$@"
