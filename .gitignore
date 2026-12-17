@@ -35,3 +35,8 @@ secrets/
 *.key
 *.pem
 *.crt
+
+# TLS certificates & private keys
+*.crt
+*.key
+*.pem

@@ -1,309 +1,266 @@
-# Raspberry Pi Print Server
+# 🖨️ Print Server — Raspberry Pi Zero W
 
-A complete, ready-to-deploy CUPS print server for Raspberry Pi using Docker Compose and Ansible.
+A headless network print server built on Raspberry Pi Zero W using CUPS and HP LaserJet Pro M15a.
+Enables wireless printing from any device on the local network.
 
-## Features
+---
 
-- 🖨️ **CUPS Print Server** - Industry-standard printing system
-- 🐳 **Docker-based** - Easy deployment and management
-- 🤖 **Ansible automation** - Automated deployment on Raspberry Pi
-- 🌐 **Network printing** - Share printers across your network
-- 📱 **Web interface** - Easy printer management through browser
-- 🔧 **Multiple printer support** - HP, Epson, Canon, Brother, and more
-- 🔄 **Auto-restart** - Container automatically restarts on failure
+## Hardware
 
-## Prerequisites
+| Component | Spec |
+|---|---|
+| Board | Raspberry Pi Zero W |
+| OS | Raspberry Pi OS Lite (32-bit) |
+| RAM | 512 MB |
+| Network | WiFi 802.11n (2.4GHz) |
+| Printer | HP LaserJet Pro M15a (USB) |
 
-### For Manual Deployment (Docker Compose)
+---
 
-- Raspberry Pi (any model with network connectivity)
-- Raspberry Pi OS (Debian-based)
-- Docker and Docker Compose installed
-- USB printer(s) connected to Raspberry Pi
+## Setup Guide
 
-### For Automated Deployment (Ansible)
+### Prerequisites
 
-- Ansible installed on your control machine
-- SSH access to Raspberry Pi
-- Raspberry Pi with network connectivity
+- Raspberry Pi Zero W with Raspberry Pi OS Lite flashed
+- SSH enabled (empty `ssh` file on boot partition)
+- Pi connected to local network
+- HP LaserJet Pro M15a connected via USB
 
-## Quick Start
+> **Best Practice:** Set a static DHCP reservation for the Pi on your router so its IP address stays consistent for network printing, and keep CUPS configured with `ErrorPolicy retry-job` (applied by `setup.sh`) to avoid `stop-printer` pausing the queue on transient printer sleep or USB hiccups.
 
-### Option 1: Manual Deployment with Docker Compose
+### 1. SSH into the Pi
 
-1. **Clone this repository:**
-   ```bash
-   git clone https://github.com/dergachovda/raspberry-pi-print-server.git
-   cd raspberry-pi-print-server
-   ```
-
-2. **Create environment file:**
-   ```bash
-   cp .env.example .env
-   # Edit .env to set your admin credentials
-   nano .env
-   ```
-
-3. **Deploy using the script:**
-   ```bash
-   ./deploy.sh deploy
-   ```
-
-4. **Access CUPS web interface:**
-   - Open browser: `http://raspberry-pi-ip:631`
-   - Login with credentials from `.env` file
-   - Add your printers through the web interface
-
-### Option 2: Automated Deployment with Ansible
-
-1. **Configure inventory:**
-   ```bash
-   cd ansible
-   nano inventory.ini
-   ```
-   
-   Add your Raspberry Pi:
-   ```ini
-   [print_servers]
-   raspberrypi ansible_host=192.168.1.100 ansible_user=pi
-   ```
-
-2. **Run Ansible playbook:**
-   ```bash
-   cd ansible
-   ansible-playbook -i inventory.ini playbook.yml
-   ```
-
-3. **Access CUPS web interface:**
-   - Open browser: `http://raspberry-pi-ip:631`
-   - Login with admin/admin (or your configured credentials)
-
-## Configuration
-
-### Environment Variables
-
-Edit `.env` file to customize:
-
-```env
-CUPS_ADMIN_USER=admin
-CUPS_ADMIN_PASSWORD=admin
-COMPOSE_PROJECT_NAME=raspberry-pi-print-server
+```bash
+ssh pi@<pi-ip>
 ```
 
-### CUPS Configuration
+### 2. Get the setup script
 
-Configuration files are located in `cups/` directory:
-- `cupsd.conf` - Main CUPS configuration
-- `cups-files.conf` - File system configuration
-- `printers.conf` - Printer definitions (auto-generated)
+> **Note:** This repository is private. Choose one of the options below.
+
+**Option A — Copy via SSH from your local machine** *(recommended)*
+
+Run this from the repo root on your local machine:
+```bash
+cat scripts/setup.sh | ssh pi@<pi-ip> "cat > ~/setup.sh && chmod +x ~/setup.sh"
+```
+
+**Option B — Clone with a GitHub personal access token** *(on the Pi)*
+
+1. Generate a token at [github.com/settings/tokens](https://github.com/settings/tokens) with `repo` scope
+2. On the Pi:
+```bash
+git clone https://<your-token>@github.com/dergachovda/raspberry-pi-print-server.git
+cd raspberry-pi-zero-w/raspberry-pi-print-server/scripts
+chmod +x setup.sh
+```
+
+### 3. Run the setup script
+
+```bash
+sudo bash setup.sh
+```
+
+The script automatically:
+- Updates system packages
+- Installs CUPS and HP drivers (HPLIP)
+- Configures CUPS for local network access (auto-detects subnet) and validates `cupsd.conf` with `cupsd -t`
+- Auto-configures both `HPLaserJetM15a` (AirPrint/mobile) and `HPLaserJetM15a_Raw` (fast Windows PDF printing) with `printer-error-policy=retry-job` when the USB printer is connected
+- Installs staged TLS certificates (`printserver.crt`/`printserver.key`) into `/etc/cups/ssl/` if present
+- Disables Wi-Fi power saving to keep the print server reachable
+- Logs everything to `/var/log/print-server-setup.log`
+
+### 4. Add the printer
+
+**USB connection:**
+```bash
+sudo hp-setup -i
+```
+
+**Or manually via CUPS CLI:**
+```bash
+# Find device URI (use the usb:// URI, not hp://)
+lpinfo --include-schemes usb -v
+
+# Add printer
+sudo lpadmin -p HPLaserJetM15a -m drv:///hpcups.drv/hp-laserjet_m14-m17.ppd -E -v usb://HP/LaserJet%20Pro%20M15a
+
+# Set as default
+sudo lpadmin -d HPLaserJetM15a
+```
+
+> **Note:** Use the `usb://` device URI (not `hp://`) when adding the printer.
+
+### 5. Verify
+
+```bash
+lpstat -p -d
+```
+
+---
 
 ## Usage
 
-### Managing the Print Server
-
-**Using the deploy script:**
-```bash
-./deploy.sh deploy   # Build and start
-./deploy.sh stop     # Stop containers
-./deploy.sh restart  # Restart containers
-./deploy.sh logs     # View logs
-./deploy.sh status   # Check status
-```
-
-**Using Docker Compose directly:**
-```bash
-docker compose up -d      # Start
-docker compose down       # Stop
-docker compose logs -f    # View logs
-docker compose restart    # Restart
-```
-
-### Adding Printers
-
-1. Open CUPS web interface: `http://raspberry-pi-ip:631`
-2. Navigate to "Administration" tab
-3. Click "Add Printer"
-4. Select your USB printer
-5. Choose appropriate driver
-6. Configure printer settings
-7. Print test page
-
-### Accessing from Client Devices
-
-#### Windows
-1. Open "Devices and Printers"
-2. Click "Add a printer"
-3. Select "The printer that I want isn't listed"
-4. Choose "Select a shared printer by name"
-5. Enter: `http://raspberry-pi-ip:631/printers/PrinterName`
-
-#### macOS
-1. Open "System Preferences" → "Printers & Scanners"
-2. Click "+" to add printer
-3. Select "IP" tab
-4. Enter Raspberry Pi IP address
-5. Protocol: "Internet Printing Protocol - IPP"
-6. Queue: `printers/PrinterName`
-
-#### Linux
-1. Open printer settings
-2. Add → Network Printer → Internet Printing Protocol (ipp)
-3. Enter: `ipp://raspberry-pi-ip:631/printers/PrinterName`
-
-#### Mobile Devices
-- iOS: Use AirPrint (printers will appear automatically)
-- Android: Use "Google Cloud Print" or "Mopria Print Service"
-
-## Ansible Deployment Details
-
-The Ansible playbook performs the following tasks:
-
-1. Updates system packages
-2. Installs Docker and Docker Compose
-3. Configures Docker service
-4. Deploys print server files
-5. Builds and starts containers
-6. Displays access information
-
-### Ansible Tags
-
-Run specific parts of the playbook:
+### Print from the Pi
 
 ```bash
-# Only install Docker
-ansible-playbook -i inventory.ini playbook.yml --tags docker
+# Print a file
+lp -d HPLaserJetM15a /path/to/file.pdf
 
-# Only deploy the print server
-ansible-playbook -i inventory.ini playbook.yml --tags deploy
+# Print plain text
+echo "Hello, World!" | lp -d HPLaserJetM15a
 
-# Skip system updates
-ansible-playbook -i inventory.ini playbook.yml --skip-tags system
+# Check queue
+lpq -P HPLaserJetM15a
 ```
 
-### Variables
+### Print from any network device
 
-Override default variables in inventory or command line:
+The printer is automatically discoverable via **Bonjour/IPP** on the local network.
+
+| Platform | How to add |
+|---|---|
+| macOS | System Settings → Printers → Add → AirPrint |
+| Windows *(recommended — fast PDFs)* | Run `.\scripts\add-windows-printer.ps1 -PiHost <pi-ip>` (uses `HPLaserJetM15a_Raw`) |
+| Linux | CUPS web UI or `lpadmin` |
+| iOS/Android | AirPrint / Mopria (automatic discovery via `HPLaserJetM15a`) |
+
+**Manual URLs:**
+- **AirPrint / mobile / Linux:** `ipp://<pi-ip>:631/printers/HPLaserJetM15a`
+- **Windows (fast raw queue):** `http://<pi-ip>:631/printers/HPLaserJetM15a_Raw` *(with `HP LaserJet M14-M17 PCLmS` driver)*
+
+### CUPS Web Admin
+
+```
+http://<pi-ip>:631
+```
+
+For remote administration (`/admin`), use HTTPS—CUPS enforces TLS for remote admin access:
+
+```
+https://<pi-ip>:631/admin
+```
+
+To replace CUPS's self-signed certificate with a locally trusted HTTPS certificate on Windows (removes browser "Not secure" warnings):
+
+```powershell
+.\scripts\setup-tls.ps1 -PiHost <pi-ip>
+```
+
+Login with `pi` user credentials.
+
+---
+
+## Maintenance
+
+### Check CUPS status
 
 ```bash
-ansible-playbook -i inventory.ini playbook.yml \
-  -e "cups_admin_user=myadmin" \
-  -e "cups_admin_password=securepass"
+sudo systemctl status cups
 ```
 
-## Troubleshooting
+### Restart CUPS
 
-### Container won't start
 ```bash
-# Check logs
-docker compose logs cups
-
-# Check if port 631 is available
-sudo netstat -tulpn | grep 631
-
-# Verify USB devices
-lsusb
+sudo systemctl restart cups
 ```
 
-### Printer not detected
+### View logs
+
 ```bash
-# Check USB connections
-lsusb
+# Setup log
+sudo tail -f /var/log/print-server-setup.log
 
-# Restart container
-docker compose restart cups
+# CUPS error log
+sudo tail -f /var/log/cups/error_log
 
-# Check CUPS logs
-docker compose logs cups | grep -i error
+# CUPS access log
+sudo tail -f /var/log/cups/access_log
 ```
 
-### Cannot access web interface
+### Update system packages
+
 ```bash
-# Check if container is running
-docker compose ps
-
-# Verify firewall settings
-sudo ufw status
-sudo ufw allow 631/tcp
-
-# Check container networking
-docker compose exec cups netstat -tulpn
+sudo apt update && sudo apt upgrade -y
+sudo systemctl restart cups
 ```
 
-### Permission issues
+### Clear print queue
+
 ```bash
-# Ensure proper permissions
-sudo chmod -R 755 cups/
-sudo chown -R $USER:$USER cups/
+# Cancel all jobs
+sudo cancel -a
+
+# Cancel specific job
+lpstat -o  # find job ID
+cancel <job-id>
 ```
 
-## Security Considerations
+### Check installed version
 
-1. **Change default credentials** - Always change default admin password
-2. **Firewall** - Configure firewall to restrict access to port 631
-3. **HTTPS** - Consider setting up SSL/TLS for encrypted connections
-4. **Network isolation** - Keep print server on isolated VLAN if possible
-5. **Updates** - Regularly update Docker images and system packages
+```bash
+# Installed version and repo commit on the Pi
+cat /etc/print-server-release
 
-## Advanced Configuration
-
-### Enable SSL/TLS
-
-1. Generate SSL certificate
-2. Update `cupsd.conf` to enable encryption
-3. Mount certificate volumes in docker-compose.yml
-
-### Network Scanning
-
-To enable network scanning (if printer supports it), additional configuration may be required in CUPS.
-
-### Print Quotas
-
-Configure print quotas by editing `cupsd.conf`:
-```conf
-<Policy default>
-  PageLimit 1000
-  KLimit 10000
-</Policy>
+# Script version
+bash ~/setup.sh --version
 ```
 
-## File Structure
+### Re-run setup (idempotent)
+
+```bash
+# From local machine — re-transfer latest version
+cat scripts/setup.sh | ssh pi@<pi-ip> "cat > ~/setup.sh && chmod +x ~/setup.sh"
+ssh pi@<pi-ip> "sudo bash ~/setup.sh"
+```
+
+### Revert CUPS config
+
+```bash
+sudo cp /etc/cups/cupsd.conf.bak /etc/cups/cupsd.conf
+sudo systemctl restart cups
+```
+
+---
+
+## Project Structure
 
 ```
 raspberry-pi-print-server/
-├── ansible/
-│   ├── ansible.cfg          # Ansible configuration
-│   ├── inventory.ini        # Host inventory
-│   └── playbook.yml         # Deployment playbook
-├── cups/
-│   ├── cupsd.conf          # Main CUPS config
-│   ├── cups-files.conf     # Files config
-│   └── printers.conf       # Printer definitions
-├── docker-compose.yml       # Docker Compose config
-├── Dockerfile              # CUPS container image
-├── deploy.sh               # Deployment script
-├── .env.example            # Environment template
-├── .gitignore             # Git ignore rules
-└── README.md              # This file
+├── README.md               ← this file
+├── VERSION                 ← project semantic version (1.1.0)
+├── CHANGELOG.md            ← release history
+├── scripts/
+│   ├── setup.sh            ← automated Pi setup script (CUPS, both queues, TLS, Wi-Fi PM)
+│   ├── upload.sh           ← helper script to upload scripts + build metadata to the Pi
+│   ├── setup-tls.ps1       ← Windows script to generate & deploy trusted mkcert HTTPS cert
+│   └── add-windows-printer.ps1 ← Windows script to add the fast Raw IPP printer
+├── config/                 ← optional/empty (CUPS config snapshots)
+└── docs/
+    ├── SETUP.md            ← detailed setup guide
+    ├── CUPS-config.md      ← CUPS configuration reference
+    └── os-selection.md     ← OS selection decision
 ```
 
-## Contributing
+---
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+## Troubleshooting
 
-## License
+| Problem | Fix |
+|---|---|
+| CUPS not starting | `sudo journalctl -u cups -n 50` |
+| Printer not detected | `lsusb \| grep -i hp` — check USB connection |
+| Cannot print from network | Check `cupsd.conf` subnet matches your network |
+| Permission denied | Ensure user is in `lpadmin` group: `groups pi` |
+| Setup script fails | Check `/var/log/print-server-setup.log` |
 
-MIT License - feel free to use this project for any purpose.
+---
 
-## Support
+## Related Docs
 
-For issues and questions:
-- Open an issue on GitHub
-- Check CUPS documentation: https://www.cups.org/doc/
-- Raspberry Pi forums: https://forums.raspberrypi.com/
-
-## Acknowledgments
-
-- CUPS (Common UNIX Printing System) - https://www.cups.org/
-- Docker - https://www.docker.com/
-- Ansible - https://www.ansible.com/
-- Raspberry Pi Foundation - https://www.raspberrypi.org/
+- [Changelog](CHANGELOG.md)
+- [Detailed Setup Guide](docs/SETUP.md)
+- [CUPS Configuration Reference](docs/CUPS-config.md)
+- [OS Selection Decision](docs/os-selection.md)
+- [CUPS Official Docs](https://www.cups.org/)
+- [HPLIP Project](https://hplipopensource.com/)
